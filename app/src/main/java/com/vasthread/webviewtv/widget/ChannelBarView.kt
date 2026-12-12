@@ -48,9 +48,14 @@ class ChannelBarView @JvmOverloads constructor(
 
     fun setProgress(progress: Int) {
         removeCallbacks(dismissAction)
-        tvProgress.text = "$progress%"
+        tvProgress.text = context.getString(R.string.loading_progress, progress)
         if (progress == 100) {
             postDelayed(dismissAction, DISMISS_DELAY)
         }
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(dismissAction)
+        super.onDetachedFromWindow()
     }
 }

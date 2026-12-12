@@ -1,6 +1,6 @@
 <resources>
 	<string name="app_name">WebView 电视</string>
-	
+
 	<string name="toast_reload_channel">为您重新加载频道</string>
 	<string name="unknown">未知</string>
 	<string name="channel_list">频道列表</string>
@@ -11,9 +11,19 @@
 	<string name="aspect_ratio">画面比例</string>
 	<string name="video_size">画面尺寸</string>
 	<string name="video_source">视频源</string>
-	<string name="current_time">当前时间</string>
-	<string name="current_network_speed">当前网速</string>
 	<string name="video_quality">清晰度</string>
+	<string name="settings">设置</string>
+	<string name="exit">退出</string>
+	<string name="playlist_unloaded">未加载列表</string>
+	<string name="loading_ellipsis">正在加载…</string>
+	<string name="loading_progress">%1$d%%</string>
+	<string name="video_size_format">%1$dx%2$d</string>
+	<string name="aspect_ratio_16_9">16:9</string>
+	<string name="aspect_ratio_4_3">4:3</string>
+	<string name="video_size_placeholder">0x0</string>
+	<string name="network_speed_placeholder">-- KB/s</string>
+	<string name="arrow_prev">◀</string>
+	<string name="arrow_next">▶</string>
 
 	<string-array name="video_quality_text">
 		<item>最高</item>

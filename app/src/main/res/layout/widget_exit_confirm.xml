@@ -7,7 +7,8 @@
 	<ImageView
 		android:layout_width="100dp"
 		android:layout_height="100dp"
-		android:background="@drawable/ic_launcher" />
+		android:background="@drawable/ic_launcher"
+		android:contentDescription="@null" />
 
 	<TextView
 		android:layout_width="wrap_content"
@@ -36,13 +37,13 @@
 		android:layout_width="wrap_content"
 		android:layout_height="wrap_content"
 		android:background="@drawable/bg_item"
-		android:text="设置" />
+		android:text="@string/settings" />
 
 	<Button
 		android:id="@+id/btnExit"
 		android:layout_width="wrap_content"
 		android:layout_height="wrap_content"
 		android:background="@drawable/bg_item"
-		android:text="退出" />
+		android:text="@string/exit" />
 
 </merge>

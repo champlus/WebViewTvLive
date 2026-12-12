@@ -23,7 +23,7 @@
 			android:layout_height="match_parent"
 			android:background="@drawable/bg_item"
 			android:focusable="false"
-			android:text="◀"
+			android:text="@string/arrow_prev"
 			android:visibility="gone" />
 
 		<TextView
@@ -33,7 +33,7 @@
 			android:layout_weight="1"
 			android:gravity="center"
 			android:singleLine="true"
-			android:text="未加载列表"
+			android:text="@string/playlist_unloaded"
 			android:textSize="17sp" />
 
 		<Button
@@ -42,7 +42,7 @@
 			android:layout_height="match_parent"
 			android:background="@drawable/bg_item"
 			android:focusable="false"
-			android:text="▶"
+			android:text="@string/arrow_next"
 			android:visibility="gone" />
 	</LinearLayout>
 

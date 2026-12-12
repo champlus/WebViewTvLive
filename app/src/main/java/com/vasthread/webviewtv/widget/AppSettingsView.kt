@@ -24,6 +24,7 @@ class AppSettingsView @JvmOverloads constructor(
 ) : FrameLayout(context, attrs, defStyleAttr) {
 
     private val rvSettings: RecyclerView
+    private val loadingTimeValues = context.resources.getIntArray(R.array.loading_time_value)
 
     private val settings = arrayOf(
         SettingItem(
@@ -41,9 +42,9 @@ class AppSettingsView @JvmOverloads constructor(
         SettingItem(
             R.string.max_loading_time,
             context.resources.getStringArray(R.array.loading_time_text),
-            context.resources.getIntArray(R.array.loading_time_value).indexOf(SettingsManager.getMaxLoadingTime()),
-            onItemSelect = {
-                SettingsManager.setMaxLoadingTime(context.resources.getIntArray(R.array.loading_time_value)[it])
+            loadingTimeValues.indexOf(SettingsManager.getMaxLoadingTime()).coerceAtLeast(0),
+            onItemSelect = { position ->
+                loadingTimeValues.getOrNull(position)?.let { SettingsManager.setMaxLoadingTime(it) }
             }
         ),
         SettingItem(
@@ -123,21 +124,24 @@ class AppSettingsView @JvmOverloads constructor(
 
         fun bind(setting: SettingItem) {
             this.setting = setting
-            tvTitle.text = rootView.context.getString(setting.titleRes)
-            if (setting.items.isNullOrEmpty()) {
+            tvTitle.text = itemView.context.getString(setting.titleRes)
+            val items = setting.items
+            if (items.isNullOrEmpty()) {
                 llItem.visibility = GONE
             } else {
                 llItem.visibility = VISIBLE
-                tvItem.text = setting.items[setting.selectedItemPosition]
+                val safePos = setting.selectedItemPosition.coerceIn(items.indices)
+                setting.selectedItemPosition = safePos
+                tvItem.text = items[safePos]
             }
         }
 
         private fun adjustItem(next: Boolean) {
-            if (setting.items.isNullOrEmpty()) return
-            var selectedItemPosition = setting.selectedItemPosition
-            selectedItemPosition = adjustValue(selectedItemPosition, setting.items!!.size, next)
+            val items = setting.items
+            if (items.isNullOrEmpty()) return
+            val selectedItemPosition = adjustValue(setting.selectedItemPosition, items.size, next)
             setting.selectedItemPosition = selectedItemPosition
-            tvItem.text = setting.items!![selectedItemPosition]
+            tvItem.text = items[selectedItemPosition]
             setting.onItemSelect?.invoke(selectedItemPosition)
         }
 

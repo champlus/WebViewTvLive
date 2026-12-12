@@ -7,33 +7,28 @@ data class Playlist(
 
     companion object {
         fun createFromAllChannels(title: String, allChannels: Collection<Channel>?): Playlist {
-            val groups: MutableList<ChannelGroup> = mutableListOf()
-            allChannels?.forEach {
-                val channelGroup = groups.firstOrNull { group -> group.name == it.groupName }
-                    ?: ChannelGroup(it.groupName).apply { groups.add(this) }
-                channelGroup.channels.add(it)
+            val groupMap = LinkedHashMap<String, ChannelGroup>()
+            allChannels?.forEach { channel ->
+                val channelGroup = groupMap.getOrPut(channel.groupName) { ChannelGroup(channel.groupName) }
+                channelGroup.channels.add(channel)
             }
-            return Playlist(title, groups)
+            return Playlist(title, groupMap.values.toMutableList())
         }
 
         fun Playlist?.firstChannel(): Channel? {
             if (this == null) return null
-            if (groups.isEmpty()) return null
-            else groups.forEach { if (it.channels.isNotEmpty()) return it.channels[0] }
-            return null
+            return groups.firstOrNull { it.channels.isNotEmpty() }?.channels?.first()
         }
     }
 
     fun getAllChannels(): List<Channel> {
-        val allChannels = mutableListOf<Channel>()
-        groups.forEach { allChannels.addAll(it.channels) }
-        return allChannels
+        return groups.flatMap { it.channels }
     }
 
     fun indexOf(c: Channel): Pair<Int, Int>? {
         for ((i, group) in groups.withIndex()) {
             if (group.name == c.groupName) {
-                val j = groups[i].channels.indexOf(c)
+                val j = group.channels.indexOf(c)
                 if (j >= 0) return Pair(i, j)
             }
         }

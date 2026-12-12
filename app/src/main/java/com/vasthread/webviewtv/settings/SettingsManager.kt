@@ -10,34 +10,29 @@ object SettingsManager {
     private const val KEY_MAX_LOADING_TIME = "max_loading_time"
     private const val KEY_UUID = "uuid"
     private const val KEY_VIDEO_QUALITY = "video_quality"
+    private const val KEY_SOURCE_ORDER_VERSION = "source_order_version"
+    private const val SOURCE_ORDER_VERSION = 2
+    private const val SOURCE_INDEX_PREFIX = "source_index["
 
     const val VIDEO_QUALITY_HIGHEST = 0
 
     var onVideoQualityChanged: (() -> Unit)? = null
 
     fun getPlaylistNames(): Array<String> {
-        val builtInPlaylists = PlaylistManager.getBuiltInPlaylists()
-        val names = arrayOfNulls<String>(PlaylistManager.getBuiltInPlaylists().size)
-        for (i in names.indices) {
-            names[i] = builtInPlaylists[i].first
-        }
-        return names.requireNoNulls()
+        return PlaylistManager.getBuiltInPlaylists().map { it.first }.toTypedArray()
     }
 
     fun getSelectedPlaylistPosition(): Int {
         val playlistUrl = PlaylistManager.getPlaylistUrl()
-        val builtInPlaylists = PlaylistManager.getBuiltInPlaylists()
-        for (i in builtInPlaylists.indices) {
-            if (builtInPlaylists[i].second == playlistUrl) {
-                return i
-            }
-        }
-        return 0
+        return PlaylistManager.getBuiltInPlaylists()
+            .indexOfFirst { it.second == playlistUrl }
+            .coerceAtLeast(0)
     }
 
     fun setSelectedPlaylistPosition(position: Int) {
         val builtInPlaylists = PlaylistManager.getBuiltInPlaylists()
-        PlaylistManager.setPlaylistUrl(builtInPlaylists[position].second)
+        val entry = builtInPlaylists.getOrNull(position) ?: return
+        PlaylistManager.setPlaylistUrl(entry.second)
     }
 
     fun setWebViewTouchable(touchable: Boolean) {
@@ -67,9 +62,6 @@ object SettingsManager {
         onVideoQualityChanged?.invoke()
     }
 
-    private const val KEY_SOURCE_ORDER_VERSION = "source_order_version"
-    private const val SOURCE_ORDER_VERSION = 2
-
     /**
      * The built-in lists now put yangshipin.cn (1080P) first, so saved per-channel source indexes
      * from older versions point at the wrong source. Clear them once so every channel starts on source 1.
@@ -77,11 +69,11 @@ object SettingsManager {
     fun resetChannelSourcesIfOrderChanged() {
         if (preference.getInt(KEY_SOURCE_ORDER_VERSION, 0) >= SOURCE_ORDER_VERSION) return
         val editor = preference.edit()
-        preference.all.keys.filter { it.startsWith("source_index[") }.forEach { editor.remove(it) }
+        preference.all.keys.filter { it.startsWith(SOURCE_INDEX_PREFIX) }.forEach { editor.remove(it) }
         editor.putInt(KEY_SOURCE_ORDER_VERSION, SOURCE_ORDER_VERSION).apply()
     }
 
-    private fun lastSourceIndexKey(channelName: String) = "source_index[$channelName]"
+    private fun lastSourceIndexKey(channelName: String) = "$SOURCE_INDEX_PREFIX$channelName]"
 
     fun setChannelLastSourceIndex(channelName: String, index: Int) {
         preference.edit().putInt(lastSourceIndexKey(channelName), index).apply()
