@@ -9,6 +9,7 @@ import com.vasthread.webviewtv.settings.SettingsManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
@@ -23,12 +24,14 @@ object PlaylistManager {
     private const val CACHE_EXPIRATION_MS = 24 * 60 * 60 * 1000L
     private const val KEY_PLAYLIST_URL = "playlist_url"
     private const val KEY_LAST_UPDATE = "last_update"
-    private const val UPDATE_RETRY_DELAY = 10 * 1000L
+    private const val INITIAL_RETRY_DELAY_MS = 10 * 1000L
+    private const val MAX_UPDATE_RETRIES = 5
 
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val client = OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).build()
     private val gson = GsonBuilder().setPrettyPrinting().create()!!
     private val jsonTypeToken = object : TypeToken<List<Channel>>() {}
-    private val playlistFile = File(application.filesDir, "playlist.json")
+    private val playlistFile by lazy { File(application.filesDir, "playlist.json") }
     private const val ASSET_SCHEME = "asset://"
     private val builtInPlaylists = listOf(
         Pair("中国大陆", "${ASSET_SCHEME}playlists/china_mainland.json"),
@@ -40,6 +43,8 @@ object PlaylistManager {
     private var updatePlaylistJob: Job? = null
     private var isUpdating = false
         set(value) {
+            if (field == value) return
+            field = value
             onUpdatePlaylistJobStateChange?.invoke(value)
         }
 
@@ -61,37 +66,40 @@ object PlaylistManager {
     }
 
     private fun requestUpdatePlaylist() {
-        val lastJobCompleted = updatePlaylistJob?.isCompleted
-        if (lastJobCompleted != null && !lastJobCompleted) {
+        if (updatePlaylistJob?.isActive == true) {
             Log.i(TAG, "A job is executing, ignore!")
             return
         }
-        updatePlaylistJob = CoroutineScope(Dispatchers.IO).launch {
-            var times = 0
+        updatePlaylistJob = scope.launch {
+            var attempt = 0
             val needUpdate = { System.currentTimeMillis() - preference.getLong(KEY_LAST_UPDATE, 0L) > CACHE_EXPIRATION_MS }
             isUpdating = true
-            while (needUpdate()) {
-                ++times
-                Log.i(TAG, "Updating playlist... times=${times}")
-                try {
-                    val remote = readPlaylistSource(getPlaylistUrl())
-                    val local = runCatching { playlistFile.readText() }.getOrNull()
-                    if (remote != local) {
-                        playlistFile.writeText(remote)
-                        onPlaylistChange?.invoke(createPlaylistFromJson(remote))
-                    }
+            try {
+                while (needUpdate() && attempt < MAX_UPDATE_RETRIES) {
+                    ++attempt
+                    Log.i(TAG, "Updating playlist... attempt=$attempt/$MAX_UPDATE_RETRIES")
+                    try {
+                        val remote = readPlaylistSource(getPlaylistUrl())
+                        val local = runCatching { playlistFile.readText() }.getOrNull()
+                        if (remote != local) {
+                            playlistFile.writeText(remote)
+                            onPlaylistChange?.invoke(createPlaylistFromJson(remote))
+                        }
 
-                    setLastUpdate(System.currentTimeMillis())
-                    Log.i(TAG, "Update playlist successfully.")
-                    break
-                } catch (e: Exception) {
-                    Log.w(TAG, "Cannot update playlist, reason: ${e.message}")
+                        setLastUpdate(System.currentTimeMillis())
+                        Log.i(TAG, "Update playlist successfully.")
+                        break
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Cannot update playlist, reason: ${e.message}")
+                    }
+                    if (needUpdate() && attempt < MAX_UPDATE_RETRIES) {
+                        val backoffDelay = INITIAL_RETRY_DELAY_MS * (1L shl (attempt - 1))
+                        delay(backoffDelay)
+                    }
                 }
-                if (needUpdate()) {
-                    delay(UPDATE_RETRY_DELAY)
-                }
+            } finally {
+                isUpdating = false
             }
-            isUpdating = false
         }
     }
 
@@ -102,7 +110,7 @@ object PlaylistManager {
         val request = Request.Builder().url(url).get().build()
         return client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw Exception("Response code ${response.code}")
-            response.body!!.string()
+            response.body?.string() ?: throw Exception("Empty response body")
         }
     }
 

@@ -39,7 +39,7 @@ class PlaylistView @JvmOverloads constructor(
         set(value) {
             if (field == value) return
             field = value
-            if (value == null) {
+            if (value == null || value.groups.isEmpty()) {
                 rvChannels.adapter = null
                 tvGroupName.text = null
                 btnPageDown.visibility = GONE
@@ -55,21 +55,23 @@ class PlaylistView @JvmOverloads constructor(
     var currentChannel: Channel? = null
         set(value) {
             field = value
-            onChannelSelectCallback?.invoke(value!!)
+            if (value != null) {
+                onChannelSelectCallback?.invoke(value)
+            }
         }
 
     var updating = false
         set(value) {
-            println("updating $value")
             field = value
             pbUpdating.visibility = if (value) VISIBLE else GONE
         }
 
     private var currentPage: Int = 0
         set(value) {
+            val groups = playlist?.groups ?: return
+            if (value !in groups.indices) return
             field = value
-            val group = playlist!!.groups[value]
-            setCurrentGroup(group)
+            setCurrentGroup(groups[value])
         }
     var onChannelSelectCallback: ((Channel) -> Unit)? = null
 
@@ -98,12 +100,12 @@ class PlaylistView @JvmOverloads constructor(
         val keyCode = event.keyCode
         if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
             val isLeft = keyCode == KeyEvent.KEYCODE_DPAD_LEFT
-            val background = (if (isLeft) btnPageUp else btnPageDown).background as StateListDrawable
+            val background = (if (isLeft) btnPageUp else btnPageDown).background as? StateListDrawable
             if (event.action == KeyEvent.ACTION_DOWN) {
-                background.setState(STATE_PRESSED)
+                background?.setState(STATE_PRESSED)
                 turnPage(!isLeft)
             } else {
-                background.setState(STATE_EMPTY)
+                background?.setState(STATE_EMPTY)
             }
             return true
         }
@@ -111,24 +113,26 @@ class PlaylistView @JvmOverloads constructor(
     }
 
     private fun turnPage(down: Boolean) {
-        if (playlist!!.groups.size <= 1) return
-        currentPage = adjustValue(currentPage, playlist!!.groups.size, down)
+        val groups = playlist?.groups ?: return
+        if (groups.size <= 1) return
+        currentPage = adjustValue(currentPage, groups.size, down)
         rvChannels.post { rvChannels.getChildAt(0)?.requestFocus() }
     }
 
     private fun selectChannel(next: Boolean) {
-        if (currentChannel == null) {
-            currentChannel = playlist.firstChannel()
+        val list = playlist ?: return
+        val current = currentChannel
+        if (current == null) {
+            currentChannel = list.firstChannel()
+            return
         }
-        if (playlist != null) {
-            val index = playlist!!.indexOf(currentChannel!!)
-            currentChannel = if (index == null) {
-                playlist.firstChannel()
-            } else {
-                val channels = playlist!!.groups[index.first].channels
-                val j = adjustValue(index.second, channels.size, next)
-                channels[j]
-            }
+        val index = list.indexOf(current)
+        currentChannel = if (index == null) {
+            list.firstChannel()
+        } else {
+            val channels = list.groups[index.first].channels
+            if (channels.isEmpty()) list.firstChannel()
+            else channels[adjustValue(index.second, channels.size, next)]
         }
     }
 
@@ -139,14 +143,15 @@ class PlaylistView @JvmOverloads constructor(
     }
 
     private fun focusCurrentChannel() {
-        val adapter = rvChannels.adapter as ChannelAdapter
+        val adapter = rvChannels.adapter as? ChannelAdapter ?: return
         val position = adapter.group.channels.indexOf(currentChannel)
+        if (position < 0) return
         rvChannels.scrollToPosition(position)
         rvChannels.post {
-            for (i in 0..<rvChannels.childCount) {
+            for (i in 0 until rvChannels.childCount) {
                 val child = rvChannels.getChildAt(i)
-                val holder = rvChannels.getChildViewHolder(child) as ViewHolder
-                if (holder.channel == currentChannel) {
+                val holder = rvChannels.getChildViewHolder(child) as? ViewHolder
+                if (holder?.channel == currentChannel) {
                     child.requestFocus()
                 }
             }
@@ -156,10 +161,12 @@ class PlaylistView @JvmOverloads constructor(
     @SuppressLint("NotifyDataSetChanged")
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
         super.onVisibilityChanged(changedView, visibility)
-        if (visibility == VISIBLE && playlist != null && currentChannel != null) {
-            val adapter = rvChannels.adapter as ChannelAdapter
-            if (currentChannel!!.groupName != adapter.group.name) {
-                val index = playlist!!.indexOf(currentChannel!!)
+        val list = playlist ?: return
+        val current = currentChannel ?: return
+        if (visibility == VISIBLE) {
+            val adapter = rvChannels.adapter as? ChannelAdapter
+            if (adapter == null || current.groupName != adapter.group.name) {
+                val index = list.indexOf(current)
                 if (index != null) {
                     currentPage = index.first
                 }

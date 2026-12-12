@@ -32,8 +32,12 @@ object RequestBlocker {
 
     fun shouldBlock(url: Uri?): Boolean {
         val host = url?.host ?: return false
+        return shouldBlock(host, url.toString())
+    }
+
+    internal fun shouldBlock(host: String?, fullUrl: String): Boolean {
+        if (host.isNullOrEmpty()) return false
         if (BLOCKED_HOSTS.any { host == it || host.endsWith(".$it") }) return true
-        val s = url.toString()
-        return BLOCKED_URL_PREFIXES.any { s.startsWith(it) }
+        return BLOCKED_URL_PREFIXES.any { fullUrl.startsWith(it) }
     }
 }

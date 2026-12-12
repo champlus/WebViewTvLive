@@ -27,6 +27,7 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val LAST_CHANNEL = "last_channel"
+        private const val LAST_CHANNEL_DELIMITER = "\u001F"
 
         private enum class UiMode { STANDARD, CHANNELS, EXIT_CONFIRM, APP_SETTINGS, CHANNEL_SETTINGS }
 
@@ -41,6 +42,20 @@ class MainActivity : AppCompatActivity() {
             KeyEvent.KEYCODE_MENU,
             KeyEvent.KEYCODE_BACK
         )
+
+        internal fun encodeLastChannel(groupName: String, channelName: String): String {
+            return "$groupName$LAST_CHANNEL_DELIMITER$channelName"
+        }
+
+        internal fun decodeLastChannel(raw: String?): Pair<String, String>? {
+            if (raw.isNullOrEmpty()) return null
+            val parts = if (raw.contains(LAST_CHANNEL_DELIMITER)) {
+                raw.split(LAST_CHANNEL_DELIMITER, limit = 2)
+            } else {
+                raw.split(", ", limit = 2)
+            }
+            return if (parts.size == 2) Pair(parts[0], parts[1]) else null
+        }
     }
 
     private lateinit var playerView: ChannelPlayerView
@@ -97,7 +112,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupListener() {
         playlistView.onChannelSelectCallback = {
-            preference.edit().putString(LAST_CHANNEL, "${it.groupName}, ${it.name}").apply()
+            preference.edit().putString(LAST_CHANNEL, encodeLastChannel(it.groupName, it.name)).apply()
             playerView.channel = it
             channelSettingsView.setSelectedChannelSource(
                 SettingsManager.getChannelLastSourceIndex(it.name), it.urls.size)
@@ -108,12 +123,14 @@ class MainActivity : AppCompatActivity() {
             uiMode = UiMode.STANDARD
         }
         channelSettingsView.onChannelSourceSelected = {
-            val channel = playerView.channel!!
-            val currentSource = SettingsManager.getChannelLastSourceIndex(channel.name)
-            if (currentSource != it) {
-                SettingsManager.setChannelLastSourceIndex(channel.name, it)
-                playerView.refreshChannel()
-                channelSettingsView.setSelectedChannelSource(it, channel.urls.size)
+            val channel = playerView.channel
+            if (channel != null) {
+                val currentSource = SettingsManager.getChannelLastSourceIndex(channel.name)
+                if (currentSource != it) {
+                    SettingsManager.setChannelLastSourceIndex(channel.name, it)
+                    playerView.refreshChannel()
+                    channelSettingsView.setSelectedChannelSource(it, channel.urls.size)
+                }
             }
             uiMode = UiMode.STANDARD
         }
@@ -137,20 +154,20 @@ class MainActivity : AppCompatActivity() {
         SettingsManager.onVideoQualityChanged = { if (playerView.channel != null) playerView.refreshChannel() }
         PlaylistManager.onPlaylistChange = { runOnUiThread { playlistView.playlist = it } }
         PlaylistManager.onUpdatePlaylistJobStateChange = {
-            runOnUiThread { playlistView.updating = it}
+            runOnUiThread { playlistView.updating = it }
         }
     }
 
     private fun initChannels() {
-        playlistView.playlist = PlaylistManager.loadPlaylist()
-        runCatching {
-            val s = preference.getString(LAST_CHANNEL, "")!!
-            val pair = s.split(", ").let { Pair(it[0], it[1]) }
-            lastChannel = playlistView.playlist!!.getAllChannels()
-                .firstOrNull { it.groupName == pair.first && it.name == pair.second }
+        val loadedPlaylist = PlaylistManager.loadPlaylist()
+        playlistView.playlist = loadedPlaylist
+        val savedPair = decodeLastChannel(preference.getString(LAST_CHANNEL, ""))
+        if (savedPair != null) {
+            lastChannel = loadedPlaylist.getAllChannels()
+                .firstOrNull { it.groupName == savedPair.first && it.name == savedPair.second }
         }
         if (lastChannel == null) {
-            lastChannel = playlistView.playlist.firstChannel()
+            lastChannel = loadedPlaylist.firstChannel()
         }
     }
 
@@ -174,8 +191,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        playerView.removeCallbacks(backToStandardModeAction)
         playerView.channel = null
         PlaylistManager.onPlaylistChange = null
+        PlaylistManager.onUpdatePlaylistJobStateChange = null
         SettingsManager.onVideoQualityChanged = null
         super.onDestroy()
     }

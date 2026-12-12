@@ -9,18 +9,15 @@ import android.os.SystemClock
 import android.util.AttributeSet
 import android.util.Log
 import android.view.Gravity
-import android.view.KeyEvent
 import android.view.View
 import android.webkit.JavascriptInterface
 import android.widget.FrameLayout
 import com.tencent.smtt.export.external.extension.interfaces.IX5WebSettingsExtension
 import com.tencent.smtt.export.external.extension.proxy.ProxyWebChromeClientExtension
-import com.tencent.smtt.export.external.extension.proxy.ProxyWebViewClientExtension
 import com.tencent.smtt.export.external.interfaces.ConsoleMessage
 import com.tencent.smtt.export.external.interfaces.IX5WebChromeClient
 import com.tencent.smtt.export.external.interfaces.JsResult
 import com.tencent.smtt.export.external.interfaces.MediaAccessPermissionsCallback
-import com.tencent.smtt.export.external.interfaces.PermissionRequest
 import com.tencent.smtt.export.external.interfaces.SslError
 import com.tencent.smtt.export.external.interfaces.SslErrorHandler
 import com.tencent.smtt.export.external.interfaces.WebResourceRequest
@@ -30,19 +27,21 @@ import com.tencent.smtt.sdk.WebSettings
 import com.tencent.smtt.sdk.WebView
 import com.tencent.smtt.sdk.WebViewClient
 import com.vasthread.webviewtv.adapter.WebpageAdapterManager
+import com.vasthread.webviewtv.misc.AspectRatio
 import com.vasthread.webviewtv.misc.RequestBlocker
-import com.vasthread.webviewtv.misc.isMainThread
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import org.apache.commons.lang3.math.Fraction
 import java.io.ByteArrayInputStream
 import kotlin.system.measureTimeMillis
 
-typealias LP = FrameLayout.LayoutParams
+private typealias LP = FrameLayout.LayoutParams
 
-@Suppress("unused", "DEPRECATION")
+@Suppress("DEPRECATION")
 @SuppressLint("SetJavaScriptEnabled")
 class WebpageAdapterWebView @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null, defStyleAttr: Int = 0
@@ -55,6 +54,7 @@ class WebpageAdapterWebView @JvmOverloads constructor(
         private const val MAX_ZOOM_OUT_LEVEL = 3
         private const val CHECK_PAGE_LOADING_INTERVAL = 50L
         private const val BLANK_PAGE_WAIT = 200L
+        private const val RESET_PAGE_TIMEOUT = 1500L
         private const val EARLY_INJECT_PROGRESS = 60
         private const val DISABLE_NATIVE_HLS_JS = """
             (function () {
@@ -67,11 +67,15 @@ class WebpageAdapterWebView @JvmOverloads constructor(
                 };
             })();
         """
-        val RATIO_16_9 = Fraction.getFraction(16, 9)!!
-        val RATIO_4_3 = Fraction.getFraction(4, 3)!!
+        val RATIO_16_9 = AspectRatio.RATIO_16_9
+        val RATIO_4_3 = AspectRatio.RATIO_4_3
     }
 
+    private var webViewScope: CoroutineScope = newWebViewScope()
+
+    @Volatile
     private var requestedUrl = ""
+    private val videoSizeLock = Any()
     private val videoSize = Point()
     private var isInFullscreen = false
     private val loadingInfo = PageLoadingInfo("", false)
@@ -83,28 +87,55 @@ class WebpageAdapterWebView @JvmOverloads constructor(
     var onPageFinished: ((String) -> Unit)? = null
     var onProgressChanged: ((Int) -> Unit)? = null
     var onFullscreenStateChanged: ((Boolean) -> Unit)? = null
-    var onVideoRatioChanged: ((Fraction) -> Unit)? = null
+    var onVideoRatioChanged: ((AspectRatio) -> Unit)? = null
+
+    private fun newWebViewScope() = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private fun activeScope(): CoroutineScope {
+        if (!webViewScope.isActive) {
+            webViewScope = newWebViewScope()
+        }
+        return webViewScope
+    }
+
+    /** Dedicated JS bridge to avoid exposing the entire WebView instance to page scripts. */
+    private inner class JsBridge {
+
+        @JavascriptInterface
+        fun loadUrl(url: String) {
+            this@WebpageAdapterWebView.loadUrl(url)
+        }
+
+        @JavascriptInterface
+        fun schemeEnterFullscreen() {
+            this@WebpageAdapterWebView.schemeEnterFullscreen()
+        }
+
+        @JavascriptInterface
+        fun notifyVideoPlaying() {
+            this@WebpageAdapterWebView.notifyVideoPlaying()
+        }
+
+        @JavascriptInterface
+        fun enablePlayCheck() {
+            this@WebpageAdapterWebView.enablePlayCheck()
+        }
+
+        @JavascriptInterface
+        fun disablePlayCheck() {
+            this@WebpageAdapterWebView.disablePlayCheck()
+        }
+
+        @JavascriptInterface
+        fun setVideoSize(width: Int, height: Int) {
+            this@WebpageAdapterWebView.setVideoSize(width, height)
+        }
+    }
 
     private val client = object : WebViewClient() {
 
         override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
-            //view.loadUrl(url)
             return true
-        }
-
-        override fun shouldOverrideKeyEvent(view: WebView, event: KeyEvent): Boolean {
-            //Log.i(TAG, "shouldOverrideKeyEvent $event")
-            return super.shouldOverrideKeyEvent(view, event)
-        }
-
-        override fun onUnhandledKeyEvent(view: WebView, event: KeyEvent) {
-            //Log.i(TAG, "onUnhandledKeyEvent $event")
-            super.onUnhandledKeyEvent(view, event)
-        }
-
-        override fun onLoadResource(view: WebView, url: String) {
-            //Log.i(TAG, "onLoadResource, $url")
-            super.onLoadResource(view, url)
         }
 
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
@@ -114,7 +145,9 @@ class WebpageAdapterWebView @JvmOverloads constructor(
             return super.shouldInterceptRequest(view, request)
         }
 
+        @SuppressLint("WebViewClientOnReceivedSslError")
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+            // Live TV pages on older Android TV devices often lack updated root CAs.
             handler.proceed()
         }
 
@@ -139,11 +172,6 @@ class WebpageAdapterWebView @JvmOverloads constructor(
             super.onReceivedHttpError(view, request, response)
             Log.i(TAG, "Http error: ${response.statusCode} ${request.url}")
         }
-
-    }
-
-    private val clientExtension = object : ProxyWebViewClientExtension() {
-
     }
 
     private val chromeClient = object : WebChromeClient() {
@@ -182,27 +210,28 @@ class WebpageAdapterWebView @JvmOverloads constructor(
 
         override fun onProgressChanged(view: WebView, progress: Int) {
             super.onProgressChanged(view, progress)
-            Log.i(TAG, "$url, progress=$progress")
-            if (url == URL_BLANK) {
+            val currentUrl = view.url ?: return
+            Log.i(TAG, "$currentUrl, progress=$progress")
+            if (currentUrl == URL_BLANK) {
                 disablePlayCheck()
                 return
             }
-            if (view.url != lastUrl || progress > lastProgress) {
+            if (currentUrl != lastUrl || progress > lastProgress) {
                 onProgressChanged?.invoke(progress)
                 disablePlayCheck()
                 adjustWideViewPort()
-                if (progress >= EARLY_INJECT_PROGRESS && injectedUrl != url) {
-                    val adapter = WebpageAdapterManager.get(url)
+                if (progress >= EARLY_INJECT_PROGRESS && injectedUrl != currentUrl) {
+                    val adapter = WebpageAdapterManager.get(currentUrl)
                     if (progress == 100 || adapter.supportsEarlyInjection()) {
                         Log.i(TAG, "Inject javascript at progress $progress")
                         evaluateJavascript(adapter.javascript(), null)
-                        injectedUrl = url
+                        injectedUrl = currentUrl
                     }
                 }
                 if (progress == 100) {
-                    onPageFinished?.invoke(url)
+                    onPageFinished?.invoke(currentUrl)
                 }
-                lastUrl = view.url
+                lastUrl = currentUrl
                 lastProgress = progress
             }
         }
@@ -217,13 +246,9 @@ class WebpageAdapterWebView @JvmOverloads constructor(
             return true
         }
 
-        @Suppress("RemoveRedundantQualifierName")
         fun generateLayoutParams(): FrameLayout.LayoutParams {
-            val screenRadio = Fraction.getFraction(fullscreenContainer.width, fullscreenContainer.height)
-            val compare = screenRadio.compareTo(videoRatio)
-            return if (compare == 0) LP(screenRadio.numerator, screenRadio.denominator, Gravity.CENTER)
-            else if (compare > 0) LP(screenRadio.denominator * videoRatio.numerator / videoRatio.denominator, screenRadio.denominator, Gravity.CENTER)
-            else LP(screenRadio.numerator, screenRadio.numerator * videoRatio.denominator / videoRatio.numerator, Gravity.CENTER)
+            val (w, h) = videoRatio.fitWithin(fullscreenContainer.width, fullscreenContainer.height)
+            return LP(w, h, Gravity.CENTER)
         }
 
         override fun onShowCustomView(view: View, callback: IX5WebChromeClient.CustomViewCallback) {
@@ -243,10 +268,6 @@ class WebpageAdapterWebView @JvmOverloads constructor(
             callback = null
             isInFullscreen = false
             onFullscreenStateChanged?.invoke(false)
-        }
-
-        override fun onPermissionRequest(request: PermissionRequest) {
-            super.onPermissionRequest(request)
         }
     }
 
@@ -280,22 +301,25 @@ class WebpageAdapterWebView @JvmOverloads constructor(
             setAppCacheEnabled(true)
             cacheMode = WebSettings.LOAD_DEFAULT
         }
-        apply {
-            webViewClient = client
-            webViewClientExtension = clientExtension
-            webChromeClient = chromeClient
-            webChromeClientExtension = chromeClientExtension
-            setBackgroundColor(Color.BLACK)
-            addJavascriptInterface(this, "main")
-        }
+        webViewClient = client
+        webChromeClient = chromeClient
+        webChromeClientExtension = chromeClientExtension
+        setBackgroundColor(Color.BLACK)
+        addJavascriptInterface(JsBridge(), "main")
     }
 
-    @JavascriptInterface
+    override fun onDetachedFromWindow() {
+        removeCallbacks(showWaitingViewAction)
+        removeCallbacks(dismissWaitingViewAction)
+        webViewScope.cancel()
+        super.onDetachedFromWindow()
+    }
+
     override fun loadUrl(url: String) {
         // Only tear down via about:blank (plus the settle delay) when a real page is showing.
         val needReset = url != URL_BLANK && requestedUrl.isNotEmpty() && requestedUrl != URL_BLANK
         requestedUrl = url
-        CoroutineScope(Dispatchers.Main).launch {
+        activeScope().launch {
             if (needReset) resetPage(url)
             setVideoSize(0, 0)
             if (requestedUrl == url) {
@@ -304,12 +328,8 @@ class WebpageAdapterWebView @JvmOverloads constructor(
                     blockNetworkImage = true
                     userAgentString = WebpageAdapterManager.get(url).userAgent()
                 }
-                chromeClient.apply {
-                    videoRatio = RATIO_16_9
-                }
-                settingsExtension?.apply {
-                    setPicModel(IX5WebSettingsExtension.PicModel_NoPic)
-                }
+                chromeClient.videoRatio = RATIO_16_9
+                settingsExtension?.setPicModel(IX5WebSettingsExtension.PicModel_NoPic)
                 disablePlayCheck()
                 chromeClient.markNewPage()
                 Log.i(TAG, "Load url $url")
@@ -356,10 +376,11 @@ class WebpageAdapterWebView @JvmOverloads constructor(
         Log.i(TAG, "Resetting page...")
         val cost = measureTimeMillis {
             super.loadUrl(URL_BLANK)
-            while (loadingInfo.url != URL_BLANK && !loadingInfo.isPageLoading) {
+            val deadline = SystemClock.uptimeMillis() + RESET_PAGE_TIMEOUT
+            while ((loadingInfo.url != URL_BLANK || loadingInfo.isPageLoading) && SystemClock.uptimeMillis() < deadline) {
                 if (destUrl != requestedUrl) {
                     Log.i(TAG, "Requested url changed, cancel.")
-                    break
+                    return@measureTimeMillis
                 }
                 delay(CHECK_PAGE_LOADING_INTERVAL)
             }
@@ -389,48 +410,48 @@ class WebpageAdapterWebView @JvmOverloads constructor(
 
     fun isInFullscreen() = isInFullscreen
 
-    fun setVideoRatio(ratio: Fraction) {
+    fun setVideoRatio(ratio: AspectRatio) {
         chromeClient.videoRatio = ratio
     }
 
-    fun getVideoRatio() = chromeClient.videoRatio
+    fun getVideoRatio(): AspectRatio = chromeClient.videoRatio
 
-    @JavascriptInterface
     fun schemeEnterFullscreen() {
         if (isInFullscreen()) return
         Log.i(TAG, "schemeEnterFullscreen")
-        CoroutineScope(Dispatchers.Main).launch {
-            WebpageAdapterManager.get(url).tryEnterFullscreen(this@WebpageAdapterWebView)
+        activeScope().launch {
+            val currentUrl = url ?: return@launch
+            WebpageAdapterManager.get(currentUrl).tryEnterFullscreen(this@WebpageAdapterWebView)
         }
     }
 
-    @JavascriptInterface
     fun notifyVideoPlaying() {
         disablePlayCheck()
         enablePlayCheck()
     }
 
-    @JavascriptInterface
     fun enablePlayCheck() {
         postDelayed(showWaitingViewAction, SHOW_WAITING_VIEW_DELAY)
     }
 
-    @JavascriptInterface
     fun disablePlayCheck() {
         removeCallbacks(showWaitingViewAction)
         post(dismissWaitingViewAction)
     }
 
-    @JavascriptInterface
     fun setVideoSize(width: Int, height: Int) {
-        videoSize.set(width, height)
+        synchronized(videoSizeLock) {
+            videoSize.set(width, height)
+        }
     }
 
-    fun getVideoSize() = videoSize
+    fun getVideoSize(): Point = synchronized(videoSizeLock) {
+        Point(videoSize.x, videoSize.y)
+    }
 
     private fun adjustWideViewPort() {
         var level = 0
-        while (canZoomOut() && level < 3) {
+        while (canZoomOut() && level < MAX_ZOOM_OUT_LEVEL) {
             zoomOut()
             ++level
         }

@@ -12,13 +12,16 @@ data class Channel @JvmOverloads constructor(
 
     val url: String
         get() {
+            if (urls.isEmpty()) return ""
             var index = SettingsManager.getChannelLastSourceIndex(name)
             if (index >= urls.size || index < 0) index = 0
             return urls[index]
         }
 
     override fun equals(other: Any?): Boolean {
-        return super.equals(other)
+        if (this === other) return true
+        if (other !is Channel) return false
+        return name == other.name && groupName == other.groupName
     }
 
     override fun toString(): String {

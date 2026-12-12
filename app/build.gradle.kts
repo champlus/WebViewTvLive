@@ -34,7 +34,9 @@ android {
     kotlinOptions {
         jvmTarget = "1.8"
     }
-
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 dependencies {
@@ -43,9 +45,11 @@ dependencies {
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("androidx.preference:preference-ktx:1.2.1")
     implementation("com.tencent.tbs:tbssdk:44286")
-    implementation("com.tencent.bugly:crashreport:latest.release")
+    implementation("com.tencent.bugly:crashreport:4.1.9.3")
     implementation("com.github.JessYanCoding:AndroidAutoSize:v1.2.1")
     implementation("com.google.code.gson:gson:2.11.0")
     implementation("com.squareup.okhttp3:okhttp:4.9.1")
-    implementation("org.apache.commons:commons-lang3:3.0")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.7.3")
 }

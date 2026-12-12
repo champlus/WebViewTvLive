@@ -9,6 +9,7 @@ abstract class WebpageAdapter {
         internal const val TAG = "WebpageAdapter"
     }
 
+    @Volatile
     private var tryingEnterFullscreen = false
 
     open fun userAgent(): String? = null
@@ -18,11 +19,18 @@ abstract class WebpageAdapter {
     abstract fun javascript(): String
 
     suspend fun tryEnterFullscreen(webView: WebpageAdapterWebView) {
+        runWithFullscreenLock { enterFullscreen(webView) }
+    }
+
+    internal suspend fun runWithFullscreenLock(action: suspend () -> Unit) {
         if (tryingEnterFullscreen) {
             Log.i(TAG, "Repeated calls.")
-        } else {
-            tryingEnterFullscreen = true
-            enterFullscreen(webView)
+            return
+        }
+        tryingEnterFullscreen = true
+        try {
+            action()
+        } finally {
             tryingEnterFullscreen = false
         }
     }

@@ -60,8 +60,8 @@ class ChannelSettingsView @JvmOverloads constructor(
         tvCurrentTime = findViewById(R.id.tvCurrentTime)
         tvCurrentNetworkSpeed = findViewById(R.id.tvCurrentNetworkSpeed)
 
-        btnSource1?.setOnClickListener { onChannelSourceSelected?.invoke(0) }
-        btnSource2?.setOnClickListener { onChannelSourceSelected?.invoke(1) }
+        btnSource1.setOnClickListener { onChannelSourceSelected?.invoke(0) }
+        btnSource2.setOnClickListener { onChannelSourceSelected?.invoke(1) }
         rbAspectRatio_16_9.setOnClickListener { onAspectRatioSelected?.invoke(true) }
         rbAspectRatio_4_3.setOnClickListener { onAspectRatioSelected?.invoke(false) }
 
@@ -75,29 +75,31 @@ class ChannelSettingsView @JvmOverloads constructor(
                         else "${it.x}x${it.y}"
                 }
             }
-            postDelayed(updateAction, UPDATE_PERIOD - time)
+            postDelayed(updateAction, (UPDATE_PERIOD - time).coerceAtLeast(0L))
         }
         setSelectedAspectRatio(true)
     }
 
     private fun updateNetworkSpeed() {
+        val now = SystemClock.uptimeMillis()
         val trafficBytes = getTrafficBytes()
-        if (lastTrafficBytes != 0L) {
-            val duration = (SystemClock.uptimeMillis() - lastTrafficBytesUpdateTime) / 1000f
-            var speed = (trafficBytes - lastTrafficBytes) / duration / 1024
-            if (speed >= 1000F) {
-                speed /= 1024
-                var speedString = "%.1f".format(speed)
+        if (lastTrafficBytes != 0L && now > lastTrafficBytesUpdateTime) {
+            val duration = (now - lastTrafficBytesUpdateTime) / 1000f
+            var speed = (trafficBytes - lastTrafficBytes) / duration / 1024f
+            if (speed < 0f) speed = 0f
+            if (speed >= 1000f) {
+                speed /= 1024f
+                var speedString = String.format(Locale.US, "%.1f", speed)
                 if (speedString.endsWith(".0")) {
                     speedString = speedString.substring(0, speedString.length - 2)
                 }
                 tvCurrentNetworkSpeed.text = "$speedString MB/s"
             } else {
-                tvCurrentNetworkSpeed.text = "%d KB/s".format(speed.toInt())
+                tvCurrentNetworkSpeed.text = String.format(Locale.US, "%d KB/s", speed.toInt())
             }
         }
         lastTrafficBytes = trafficBytes
-        lastTrafficBytesUpdateTime = SystemClock.uptimeMillis()
+        lastTrafficBytesUpdateTime = now
     }
 
     fun setSelectedAspectRatio(is_16_9: Boolean) {
@@ -121,6 +123,11 @@ class ChannelSettingsView @JvmOverloads constructor(
         } else {
             removeCallbacks(updateAction)
         }
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(updateAction)
+        super.onDetachedFromWindow()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {

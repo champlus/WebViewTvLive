@@ -11,7 +11,10 @@ import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.Toast
 import com.vasthread.webviewtv.R
+import com.vasthread.webviewtv.misc.adjustValue
+import com.vasthread.webviewtv.misc.application
 import com.vasthread.webviewtv.playlist.Channel
 import com.vasthread.webviewtv.settings.SettingsManager
 
@@ -20,7 +23,6 @@ class ChannelPlayerView @JvmOverloads constructor(
 ) : FrameLayout(context, attrs, defStyleAttr) {
 
     companion object {
-        private const val TAG = "ChannelPlayer"
         private const val COVER_MAX_TIME = 15000L
     }
 
@@ -48,23 +50,13 @@ class ChannelPlayerView @JvmOverloads constructor(
     var onChannelReload: ((Channel) -> Unit)? = null
     var onVideoRatioChanged: ((Boolean) -> Unit)? = null
 
-    private val gestureDetector = GestureDetector(context, object : GestureDetector.OnGestureListener {
-
+    private val gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent) = true
-
-        override fun onShowPress(e: MotionEvent) = Unit
 
         override fun onSingleTapUp(e: MotionEvent): Boolean {
             clickCallback?.invoke(e.x, e.y)
             return true
         }
-
-        override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float) = false
-
-        override fun onLongPress(e: MotionEvent) = Unit
-
-        override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float) = false
-
     })
 
     init {
@@ -77,7 +69,7 @@ class ChannelPlayerView @JvmOverloads constructor(
         channelBarView = findViewById(R.id.channelBarView)
         waitingView = findViewById(R.id.waitingView)
         coverView = findViewById(R.id.coverView)
-        waitingView.playerView = this
+        waitingView.onTimeout = { handleLoadingTimeout() }
         webView.apply {
             fullscreenContainer = this@ChannelPlayerView.findViewById(R.id.fullscreenContainer)
             onPageFinished = {}
@@ -86,6 +78,20 @@ class ChannelPlayerView @JvmOverloads constructor(
             onWaitingStateChanged = { waitingView.visibility = if (it) VISIBLE else GONE }
             onVideoRatioChanged = { this@ChannelPlayerView.onVideoRatioChanged?.invoke(it == WebpageAdapterWebView.RATIO_16_9) }
         }
+    }
+
+    private fun handleLoadingTimeout() {
+        val current = channel ?: return
+        Toast.makeText(application, R.string.toast_reload_channel, Toast.LENGTH_SHORT).show()
+        if (current.urls.isNotEmpty()) {
+            val nextIndex = adjustValue(
+                SettingsManager.getChannelLastSourceIndex(current.name),
+                current.urls.size,
+                true
+            )
+            SettingsManager.setChannelLastSourceIndex(current.name, nextIndex)
+        }
+        refreshChannel()
     }
 
     override fun requestFocus(direction: Int, previouslyFocusedRect: Rect?): Boolean {
@@ -110,8 +116,10 @@ class ChannelPlayerView @JvmOverloads constructor(
     }
 
     fun refreshChannel() {
+        val current = channel ?: return
         showCover()
-        webView.loadUrl(channel!!.url)
+        webView.loadUrl(current.url)
+        onChannelReload?.invoke(current)
     }
 
     private fun showCover() {
@@ -130,8 +138,13 @@ class ChannelPlayerView @JvmOverloads constructor(
         coverView.visibility = GONE
     }
 
-    fun setVideoRatio(is_16_9: Boolean) {
-        webView.setVideoRatio(if (is_16_9) WebpageAdapterWebView.RATIO_16_9 else WebpageAdapterWebView.RATIO_4_3)
+    override fun onDetachedFromWindow() {
+        removeCallbacks(hideCoverAction)
+        super.onDetachedFromWindow()
+    }
+
+    fun setVideoRatio(is16To9: Boolean) {
+        webView.setVideoRatio(if (is16To9) WebpageAdapterWebView.RATIO_16_9 else WebpageAdapterWebView.RATIO_4_3)
     }
 
     fun getVideoSize() = webView.getVideoSize()

@@ -8,7 +8,6 @@ import android.view.MotionEvent
 import com.vasthread.webviewtv.misc.application
 import com.vasthread.webviewtv.settings.SettingsManager
 import com.vasthread.webviewtv.widget.WebpageAdapterWebView
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import java.io.BufferedReader
 
@@ -23,8 +22,12 @@ open class CommonWebpageAdapter : WebpageAdapter() {
         internal const val CHECK_CANCELLATION_INTERVAL = 50L
         internal const val CHECK_FOCUS_INTERVAL = 500L
         internal const val ENTER_FULLSCREEN_MAX_TRY = 10
-        private val JAVASCRIPT_TEMPLATE = application.assets.open("default_js_template.js").bufferedReader().use(BufferedReader::readText)
+        private val JAVASCRIPT_TEMPLATE by lazy {
+            application.assets.open("default_js_template.js").bufferedReader().use(BufferedReader::readText)
+        }
     }
+
+    private class FullscreenAbortedException(message: String) : Exception(message)
 
     override fun userAgent(): String? = PC_USER_AGENT
 
@@ -32,7 +35,7 @@ open class CommonWebpageAdapter : WebpageAdapter() {
 
     open fun getFullscreenElementId() = "video"
 
-    open fun getEnterFullscreenButtonElementId() = "%enter_fullscreen_button%"
+    open fun getEnterFullscreenButtonElementId() = ""
 
     /** CSS selector matching the player's quality menu items, ordered from highest to lowest. */
     open fun getQualityItemSelector() = ""
@@ -58,67 +61,77 @@ open class CommonWebpageAdapter : WebpageAdapter() {
 
     protected suspend fun enterFullscreenByDoubleScreenClick(webView: WebpageAdapterWebView, xPos: Float = 0.4F, yPos: Float = 0.6F) {
         try {
-            val url = webView.url
-            checkCancellation(webView, url)
+            val url = webView.url ?: return
+            checkStopCondition(webView, url)
             var times = 0
             val size = Point(webView.width, webView.height)
             val x = size.x * xPos
             val y = size.y * yPos
             while (times < ENTER_FULLSCREEN_MAX_TRY) {
-                delayAndCheckCancellation(webView, url, if (times == 0) ENTER_FULLSCREEN_FIRST_DELAY else ENTER_FULLSCREEN_DELAY)
+                delayAndCheckStop(webView, url, if (times == 0) ENTER_FULLSCREEN_FIRST_DELAY else ENTER_FULLSCREEN_DELAY)
                 screenClick(webView, x, y)
-                delayAndCheckCancellation(webView, url, DOUBLE_CLICK_INTERVAL)
+                delayAndCheckStop(webView, url, DOUBLE_CLICK_INTERVAL)
                 screenClick(webView, x, y)
                 Log.i(TAG, "enterFullscreenByDoubleScreenClick, x=$x, y=$y, times=${++times}")
             }
-        } catch (e: Exception) {
+        } catch (e: FullscreenAbortedException) {
             e.message?.let { Log.i(TAG, it) }
         }
     }
 
     protected suspend fun enterFullscreenByPressKey(webView: WebpageAdapterWebView, keycode: Int = KeyEvent.KEYCODE_F) {
         try {
-            val url = webView.url
-            checkCancellation(webView, url)
+            val url = webView.url ?: return
+            checkStopCondition(webView, url)
             var times = 0
             while (times < ENTER_FULLSCREEN_MAX_TRY) {
-                delayAndCheckCancellation(webView, url, if (times == 0) ENTER_FULLSCREEN_FIRST_DELAY else ENTER_FULLSCREEN_DELAY)
+                delayAndCheckStop(webView, url, if (times == 0) ENTER_FULLSCREEN_FIRST_DELAY else ENTER_FULLSCREEN_DELAY)
                 while (!webView.hasFocus() && !webView.isInTouchMode) {
-                    delayAndCheckCancellation(webView, url, CHECK_FOCUS_INTERVAL)
+                    delayAndCheckStop(webView, url, CHECK_FOCUS_INTERVAL)
                 }
                 webView.requestFocus()
                 keyClick(webView, keycode)
                 Log.i(TAG, "enterFullscreenByPressKey, keycode=${KeyEvent.keyCodeToString(keycode)}, times=${++times}")
             }
-        } catch (e: Exception) {
+        } catch (e: FullscreenAbortedException) {
             e.message?.let { Log.i(TAG, it) }
         }
     }
 
-    private suspend fun delayAndCheckCancellation(webView: WebpageAdapterWebView, url: String, timeMills: Long) {
+    private suspend fun delayAndCheckStop(webView: WebpageAdapterWebView, url: String, timeMills: Long) {
         val start = SystemClock.uptimeMillis()
-        var duration = timeMills
+        var duration: Long
         do {
             delay(CHECK_CANCELLATION_INTERVAL)
-            checkCancellation(webView, url)
+            checkStopCondition(webView, url)
             duration = start + timeMills - SystemClock.uptimeMillis()
         } while (duration > 0)
     }
 
-    private fun checkCancellation(webView: WebpageAdapterWebView, url: String) {
+    private fun checkStopCondition(webView: WebpageAdapterWebView, url: String) {
         if (webView.isInFullscreen()) {
-            throw CancellationException("Already fullscreen, stop.")
+            throw FullscreenAbortedException("Already fullscreen, stop.")
         }
         if (webView.url != url) {
-            throw CancellationException("Url changed: $url -> ${webView.url}, stop.")
+            throw FullscreenAbortedException("Url changed: $url -> ${webView.url}, stop.")
         }
     }
 
     private suspend fun screenClick(webView: WebpageAdapterWebView, x: Float, y: Float) {
         val downTime = SystemClock.uptimeMillis()
-        webView.dispatchTouchEvent(MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, y, 0))
+        val downEvent = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, y, 0)
+        try {
+            webView.dispatchTouchEvent(downEvent)
+        } finally {
+            downEvent.recycle()
+        }
         delay(CLICK_DURATION)
-        webView.dispatchTouchEvent(MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, x, y, 0))
+        val upEvent = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, x, y, 0)
+        try {
+            webView.dispatchTouchEvent(upEvent)
+        } finally {
+            upEvent.recycle()
+        }
     }
 
     private suspend fun keyClick(webView: WebpageAdapterWebView, code: Int) {
