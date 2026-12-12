@@ -25,4 +25,6 @@ class EbcWebpageAdapter : CommonWebpageAdapter() {
     override suspend fun enterFullscreen(webView: WebpageAdapterWebView) {
         enterFullscreenByPressKey(webView, KeyEvent.KEYCODE_F)
     }
+    override fun supportsEarlyInjection() = false
+
 }

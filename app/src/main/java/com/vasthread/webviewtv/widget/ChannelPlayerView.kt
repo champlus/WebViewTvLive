@@ -9,6 +9,7 @@ import android.view.GestureDetector
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.MotionEvent
+import android.view.View
 import android.widget.FrameLayout
 import com.vasthread.webviewtv.R
 import com.vasthread.webviewtv.playlist.Channel
@@ -20,22 +21,26 @@ class ChannelPlayerView @JvmOverloads constructor(
 
     companion object {
         private const val TAG = "ChannelPlayer"
+        private const val COVER_MAX_TIME = 15000L
     }
 
     private val webView: WebpageAdapterWebView
     private val waitingView: WaitingView
     private val channelBarView: ChannelBarView
+    private val coverView: View
+    private val hideCoverAction = Runnable { hideCover() }
 
     var channel: Channel? = null
         set(value) {
             if (field == value) return
             field = value
             if (value == null) {
+                hideCover()
                 webView.loadUrl(WebpageAdapterWebView.URL_BLANK)
                 channelBarView.dismiss()
             } else {
-                webView.loadUrl(value.url)
                 channelBarView.setCurrentChannelAndShow(value)
+                webView.switchUrl(value.url) { showCover() }
             }
         }
     var clickCallback: ((Float, Float) -> Unit)? = null
@@ -71,12 +76,13 @@ class ChannelPlayerView @JvmOverloads constructor(
         webView = findViewById(R.id.webView)
         channelBarView = findViewById(R.id.channelBarView)
         waitingView = findViewById(R.id.waitingView)
+        coverView = findViewById(R.id.coverView)
         waitingView.playerView = this
         webView.apply {
             fullscreenContainer = this@ChannelPlayerView.findViewById(R.id.fullscreenContainer)
             onPageFinished = {}
             onProgressChanged = { channelBarView.setProgress(it) }
-            onFullscreenStateChanged = {}
+            onFullscreenStateChanged = { if (it) hideCover() }
             onWaitingStateChanged = { waitingView.visibility = if (it) VISIBLE else GONE }
             onVideoRatioChanged = { this@ChannelPlayerView.onVideoRatioChanged?.invoke(it == WebpageAdapterWebView.RATIO_16_9) }
         }
@@ -104,7 +110,24 @@ class ChannelPlayerView @JvmOverloads constructor(
     }
 
     fun refreshChannel() {
+        showCover()
         webView.loadUrl(channel!!.url)
+    }
+
+    private fun showCover() {
+        removeCallbacks(hideCoverAction)
+        if (SettingsManager.isWebViewTouchable()) {
+            coverView.visibility = GONE
+            return
+        }
+        coverView.visibility = VISIBLE
+        // Reveal the page if the video never goes fullscreen, so errors on it stay visible.
+        postDelayed(hideCoverAction, COVER_MAX_TIME)
+    }
+
+    private fun hideCover() {
+        removeCallbacks(hideCoverAction)
+        coverView.visibility = GONE
     }
 
     fun setVideoRatio(is_16_9: Boolean) {

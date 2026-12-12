@@ -33,6 +33,12 @@ class AppSettingsView @JvmOverloads constructor(
             onItemSelect = SettingsManager::setSelectedPlaylistPosition
         ),
         SettingItem(
+            R.string.video_quality,
+            context.resources.getStringArray(R.array.video_quality_text),
+            SettingsManager.getVideoQuality(),
+            onItemSelect = SettingsManager::setVideoQuality
+        ),
+        SettingItem(
             R.string.max_loading_time,
             context.resources.getStringArray(R.array.loading_time_text),
             context.resources.getIntArray(R.array.loading_time_value).indexOf(SettingsManager.getMaxLoadingTime()),

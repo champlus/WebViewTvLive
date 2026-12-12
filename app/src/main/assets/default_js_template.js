@@ -2,6 +2,37 @@
 var selector = '%selector%';
 var enterFullscreenButton = '%enter_fullscreen_button%'
 var playingCheckEnabled = %playing_check_enabled%
+var qualitySelector = '%quality_selector%';
+var highestQualitySelector = '%highest_quality_selector%';
+var qualityLevel = %quality_level%;
+
+// Picks a quality menu item (0 = highest, 1 = middle, 2 = lowest) once per page.
+function wvt_applyQuality() {
+	if (window.wvt_qualityApplied || qualitySelector === '' || qualitySelector.indexOf('%quality') === 0) { return; }
+	// Switching before playback starts can stop the player from starting at all (seen on tv.cctv.com).
+	var video = window.wvt_video;
+	if (!video || video.tagName !== 'VIDEO' || video.paused || video.currentTime <= 0) { return; }
+	var items = document.querySelectorAll(qualitySelector);
+	if (items.length === 0) { return; }
+	var item;
+	if (qualityLevel === 0 && highestQualitySelector !== '' && highestQualitySelector.indexOf('%highest') !== 0) {
+		item = document.querySelector(highestQualitySelector);
+	} else {
+		var i = qualityLevel === 0 ? 0 : (qualityLevel === 2 ? items.length - 1 : Math.floor((items.length - 1) / 2));
+		item = items[i];
+	}
+	window.wvt_qualityApplied = true;
+	if (!item) {
+		console.log("Highest quality item not offered, keep player default.");
+		return;
+	}
+	if (item.classList.contains('active')) {
+		console.log("Quality [" + item.innerText.trim() + "] already selected.");
+		return;
+	}
+	console.log("Select quality [" + item.innerText.trim() + "].");
+	item.click();
+}
 
 function wvt_onTimeUpdate(video) {
 	var now = Date.now();
@@ -64,7 +95,7 @@ function wvt_loop(counter) {
 			if (document.fullscreenElement) { document.exitFullscreen(); }
 			window.wvt_video = null;
 		} else {
-			//console.log("Loop " + counter + ", nothing to do.");
+			wvt_applyQuality();
 		}
 	} else {
 		var element = document.querySelector(selector);
@@ -76,11 +107,12 @@ function wvt_loop(counter) {
 			} else {
 			    wvt_setupNonVideo(element);
 			}
-		} else {
+		} else if (counter % 10 == 0) {
 			console.error("Loop " + counter + ", element [" + selector + "] not found.");
 		}
 	}
-	setTimeout(() => { wvt_loop(counter + 1) }, document.fullscreenElement ? 5000 : 1000);
+	var interval = document.fullscreenElement ? 5000 : (window.wvt_video ? 1000 : 300);
+	setTimeout(() => { wvt_loop(counter + 1) }, interval);
 }
 
 function wvt_fullscreenVideo() {
@@ -114,7 +146,7 @@ function wvt_main() {
 		console.log('Key down: ' + e.key);
 		if (e.key == 'f') { wvt_fullscreenVideo(); }
 	}
-	setTimeout(() => { wvt_loop(0) }, 500);
+	setTimeout(() => { wvt_loop(0) }, 100);
 }
 
 if (!window.wvt_javascriptInjected) {

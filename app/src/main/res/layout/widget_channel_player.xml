@@ -9,6 +9,14 @@
 		android:layout_width="match_parent"
 		android:layout_height="match_parent" />
 
+	<!-- Hides the web page while a channel loads, until the video goes fullscreen. -->
+	<View
+		android:id="@+id/coverView"
+		android:layout_width="match_parent"
+		android:layout_height="match_parent"
+		android:background="@android:color/black"
+		android:visibility="gone" />
+
 	<FrameLayout
 		android:id="@+id/fullscreenContainer"
 		android:layout_width="match_parent"

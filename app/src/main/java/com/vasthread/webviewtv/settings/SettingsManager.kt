@@ -9,6 +9,11 @@ object SettingsManager {
     private const val KEY_WEB_VIEW_TOUCHABLE = "web_view_touchable"
     private const val KEY_MAX_LOADING_TIME = "max_loading_time"
     private const val KEY_UUID = "uuid"
+    private const val KEY_VIDEO_QUALITY = "video_quality"
+
+    const val VIDEO_QUALITY_HIGHEST = 0
+
+    var onVideoQualityChanged: (() -> Unit)? = null
 
     fun getPlaylistNames(): Array<String> {
         val builtInPlaylists = PlaylistManager.getBuiltInPlaylists()
@@ -49,6 +54,31 @@ object SettingsManager {
 
     fun getMaxLoadingTime(): Int {
         return preference.getInt(KEY_MAX_LOADING_TIME, 15)
+    }
+
+    /** 0 = highest, 1 = medium, 2 = lowest. */
+    fun getVideoQuality(): Int {
+        return preference.getInt(KEY_VIDEO_QUALITY, VIDEO_QUALITY_HIGHEST)
+    }
+
+    fun setVideoQuality(quality: Int) {
+        if (quality == getVideoQuality()) return
+        preference.edit().putInt(KEY_VIDEO_QUALITY, quality).apply()
+        onVideoQualityChanged?.invoke()
+    }
+
+    private const val KEY_SOURCE_ORDER_VERSION = "source_order_version"
+    private const val SOURCE_ORDER_VERSION = 2
+
+    /**
+     * The built-in lists now put yangshipin.cn (1080P) first, so saved per-channel source indexes
+     * from older versions point at the wrong source. Clear them once so every channel starts on source 1.
+     */
+    fun resetChannelSourcesIfOrderChanged() {
+        if (preference.getInt(KEY_SOURCE_ORDER_VERSION, 0) >= SOURCE_ORDER_VERSION) return
+        val editor = preference.edit()
+        preference.all.keys.filter { it.startsWith("source_index[") }.forEach { editor.remove(it) }
+        editor.putInt(KEY_SOURCE_ORDER_VERSION, SOURCE_ORDER_VERSION).apply()
     }
 
     private fun lastSourceIndexKey(channelName: String) = "source_index[$channelName]"

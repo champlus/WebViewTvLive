@@ -134,6 +134,7 @@ class MainActivity : AppCompatActivity() {
             channelSettingsView.setSelectedChannelSource(
                 SettingsManager.getChannelLastSourceIndex(it.name), it.urls.size)
         }
+        SettingsManager.onVideoQualityChanged = { if (playerView.channel != null) playerView.refreshChannel() }
         PlaylistManager.onPlaylistChange = { runOnUiThread { playlistView.playlist = it } }
         PlaylistManager.onUpdatePlaylistJobStateChange = {
             runOnUiThread { playlistView.updating = it}
@@ -175,6 +176,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         playerView.channel = null
         PlaylistManager.onPlaylistChange = null
+        SettingsManager.onVideoQualityChanged = null
         super.onDestroy()
     }
 

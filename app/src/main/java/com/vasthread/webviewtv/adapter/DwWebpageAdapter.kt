@@ -22,4 +22,6 @@ class DwWebpageAdapter:CommonWebpageAdapter() {
         enterFullscreenByPressKey(webView, KeyEvent.KEYCODE_F)
     }
 
+    override fun supportsEarlyInjection() = false
+
 }

@@ -13,6 +13,13 @@
 	<string name="video_source">视频源</string>
 	<string name="current_time">当前时间</string>
 	<string name="current_network_speed">当前网速</string>
+	<string name="video_quality">清晰度</string>
+
+	<string-array name="video_quality_text">
+		<item>最高</item>
+		<item>中等</item>
+		<item>最低</item>
+	</string-array>
 
 	<string name="on">开</string>
 	<string name="off">关</string>

@@ -5,6 +5,7 @@ import com.google.gson.GsonBuilder
 import com.google.gson.reflect.TypeToken
 import com.vasthread.webviewtv.misc.application
 import com.vasthread.webviewtv.misc.preference
+import com.vasthread.webviewtv.settings.SettingsManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,7 +29,11 @@ object PlaylistManager {
     private val gson = GsonBuilder().setPrettyPrinting().create()!!
     private val jsonTypeToken = object : TypeToken<List<Channel>>() {}
     private val playlistFile = File(application.filesDir, "playlist.json")
-    private val builtInPlaylists = listOf<Pair<String, String>>()
+    private const val ASSET_SCHEME = "asset://"
+    private val builtInPlaylists = listOf(
+        Pair("中国大陆", "${ASSET_SCHEME}playlists/china_mainland.json"),
+        Pair("完整", "${ASSET_SCHEME}playlists/full.json"),
+    )
 
     var onPlaylistChange: ((Playlist) -> Unit)? = null
     var onUpdatePlaylistJobStateChange: ((Boolean) -> Unit)? = null
@@ -69,11 +74,7 @@ object PlaylistManager {
                 ++times
                 Log.i(TAG, "Updating playlist... times=${times}")
                 try {
-                    val request = Request.Builder().url(getPlaylistUrl()).get().build()
-                    val response = client.newCall(request).execute()
-                    if (!response.isSuccessful) throw Exception("Response code ${response.code}")
-
-                    val remote = response.body!!.string()
+                    val remote = readPlaylistSource(getPlaylistUrl())
                     val local = runCatching { playlistFile.readText() }.getOrNull()
                     if (remote != local) {
                         playlistFile.writeText(remote)
@@ -94,15 +95,41 @@ object PlaylistManager {
         }
     }
 
+    private fun readPlaylistSource(url: String): String {
+        if (url.startsWith(ASSET_SCHEME)) {
+            return application.assets.open(url.removePrefix(ASSET_SCHEME)).bufferedReader().use(BufferedReader::readText)
+        }
+        val request = Request.Builder().url(url).get().build()
+        return client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw Exception("Response code ${response.code}")
+            response.body!!.string()
+        }
+    }
+
     private fun createPlaylistFromJson(json: String): Playlist {
         val channels = gson.fromJson(json, jsonTypeToken)
         return Playlist.createFromAllChannels("default", channels)
     }
 
-    private fun loadBuiltInPlaylist() = createPlaylistFromJson("[]")
+    private fun loadBuiltInPlaylist(): Playlist {
+        val url = getPlaylistUrl()
+        if (url.startsWith(ASSET_SCHEME)) {
+            runCatching {
+                val json = readPlaylistSource(url)
+                // Cache it so the background update sees no change and doesn't replace the playlist again.
+                playlistFile.writeText(json)
+                return createPlaylistFromJson(json)
+            }.onFailure { Log.w(TAG, "Cannot load built-in playlist, reason: ${it.message}") }
+        }
+        return createPlaylistFromJson("[]")
+    }
 
     fun loadPlaylist(): Playlist {
+        SettingsManager.resetChannelSourcesIfOrderChanged()
         return try {
+            // Built-in lists ship inside the APK, so always read the bundled copy: a cache written
+            // by an older version would otherwise hide an updated list for up to a day.
+            if (getPlaylistUrl().startsWith(ASSET_SCHEME)) return loadBuiltInPlaylist()
             val json = playlistFile.readText()
             createPlaylistFromJson(json)
         } catch (e: Exception) {

@@ -30,12 +30,14 @@ import com.tencent.smtt.sdk.WebSettings
 import com.tencent.smtt.sdk.WebView
 import com.tencent.smtt.sdk.WebViewClient
 import com.vasthread.webviewtv.adapter.WebpageAdapterManager
+import com.vasthread.webviewtv.misc.RequestBlocker
 import com.vasthread.webviewtv.misc.isMainThread
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.apache.commons.lang3.math.Fraction
+import java.io.ByteArrayInputStream
 import kotlin.system.measureTimeMillis
 
 typealias LP = FrameLayout.LayoutParams
@@ -52,7 +54,19 @@ class WebpageAdapterWebView @JvmOverloads constructor(
         private const val SHOW_WAITING_VIEW_DELAY = 3000L
         private const val MAX_ZOOM_OUT_LEVEL = 3
         private const val CHECK_PAGE_LOADING_INTERVAL = 50L
-        private const val BLANK_PAGE_WAIT = 800L
+        private const val BLANK_PAGE_WAIT = 200L
+        private const val EARLY_INJECT_PROGRESS = 60
+        private const val DISABLE_NATIVE_HLS_JS = """
+            (function () {
+                if (window.wvt_nativeHlsDisabled) return;
+                window.wvt_nativeHlsDisabled = true;
+                var orig = HTMLMediaElement.prototype.canPlayType;
+                HTMLMediaElement.prototype.canPlayType = function (type) {
+                    if (/mpegurl/i.test(String(type))) return '';
+                    return orig.apply(this, arguments);
+                };
+            })();
+        """
         val RATIO_16_9 = Fraction.getFraction(16, 9)!!
         val RATIO_4_3 = Fraction.getFraction(4, 3)!!
     }
@@ -93,6 +107,13 @@ class WebpageAdapterWebView @JvmOverloads constructor(
             super.onLoadResource(view, url)
         }
 
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            if (RequestBlocker.shouldBlock(request.url)) {
+                return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+            }
+            return super.shouldInterceptRequest(view, request)
+        }
+
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
             handler.proceed()
         }
@@ -101,6 +122,10 @@ class WebpageAdapterWebView @JvmOverloads constructor(
             super.onPageStarted(view, url, favicon)
             Log.i(TAG, "onPageStarted, $url")
             loadingInfo.set(url, true)
+            // Must run before the page's player script picks a playback mode.
+            if (WebpageAdapterManager.get(url).disableNativeHls()) {
+                evaluateJavascript(DISABLE_NATIVE_HLS_JS, null)
+            }
             disablePlayCheck()
         }
 
@@ -127,6 +152,8 @@ class WebpageAdapterWebView @JvmOverloads constructor(
         private var callback: IX5WebChromeClient.CustomViewCallback? = null
         private var lastUrl = ""
         private var lastProgress = 0
+        var injectedUrl = ""
+            private set
         var videoRatio = RATIO_16_9
             set(value) {
                 if (field == value) return
@@ -137,8 +164,15 @@ class WebpageAdapterWebView @JvmOverloads constructor(
                 }
             }
 
+        /** The page changed channel itself; keep the injected script and treat [url] as loaded. */
+        fun markSwitchedInPage(url: String) {
+            lastUrl = url
+            injectedUrl = url
+        }
+
         fun markNewPage() {
             lastUrl = ""
+            injectedUrl = ""
         }
 
         override fun onJsAlert(view: WebView, url: String, message: String?, result: JsResult): Boolean {
@@ -157,8 +191,15 @@ class WebpageAdapterWebView @JvmOverloads constructor(
                 onProgressChanged?.invoke(progress)
                 disablePlayCheck()
                 adjustWideViewPort()
+                if (progress >= EARLY_INJECT_PROGRESS && injectedUrl != url) {
+                    val adapter = WebpageAdapterManager.get(url)
+                    if (progress == 100 || adapter.supportsEarlyInjection()) {
+                        Log.i(TAG, "Inject javascript at progress $progress")
+                        evaluateJavascript(adapter.javascript(), null)
+                        injectedUrl = url
+                    }
+                }
                 if (progress == 100) {
-                    evaluateJavascript(WebpageAdapterManager.get(url).javascript(), null)
                     onPageFinished?.invoke(url)
                 }
                 lastUrl = view.url
@@ -227,6 +268,9 @@ class WebpageAdapterWebView @JvmOverloads constructor(
     }
 
     init {
+        if (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            setWebContentsDebuggingEnabled(true)
+        }
         settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -248,9 +292,11 @@ class WebpageAdapterWebView @JvmOverloads constructor(
 
     @JavascriptInterface
     override fun loadUrl(url: String) {
+        // Only tear down via about:blank (plus the settle delay) when a real page is showing.
+        val needReset = url != URL_BLANK && requestedUrl.isNotEmpty() && requestedUrl != URL_BLANK
         requestedUrl = url
         CoroutineScope(Dispatchers.Main).launch {
-            resetPage(url)
+            if (needReset) resetPage(url)
             setVideoSize(0, 0)
             if (requestedUrl == url) {
                 settings.apply {
@@ -270,6 +316,38 @@ class WebpageAdapterWebView @JvmOverloads constructor(
                 super.loadUrl(url)
             } else {
                 Log.i(TAG, "New url requested, ignore.")
+            }
+        }
+    }
+
+    /**
+     * Switches to [url] inside the current page when the site supports it (see
+     * [com.vasthread.webviewtv.adapter.WebpageAdapter.inPageSwitchScript]). Falls back to a full
+     * [loadUrl] and calls [onFallback] if the page isn't ready or the switch fails.
+     */
+    fun switchUrl(url: String, onFallback: () -> Unit) {
+        val current = this.url
+        val script = if (current != null && !loadingInfo.isPageLoading && chromeClient.injectedUrl == current &&
+            requestedUrl == current && WebpageAdapterManager.get(url) === WebpageAdapterManager.get(current)
+        ) WebpageAdapterManager.get(current).inPageSwitchScript(current, url) else null
+        if (script == null) {
+            onFallback()
+            loadUrl(url)
+            return
+        }
+        requestedUrl = url
+        setVideoSize(0, 0)
+        Log.i(TAG, "Switch in page $current -> $url")
+        evaluateJavascript(script) { result ->
+            if (requestedUrl != url) return@evaluateJavascript
+            if (result != null && result.contains("ok")) {
+                Log.i(TAG, "Switched in page to $url")
+                chromeClient.markSwitchedInPage(url)
+                onProgressChanged?.invoke(100)
+            } else {
+                Log.w(TAG, "Switch in page failed ($result), load $url")
+                onFallback()
+                loadUrl(url)
             }
         }
     }

@@ -6,6 +6,7 @@ import android.util.Log
 import android.view.KeyEvent
 import android.view.MotionEvent
 import com.vasthread.webviewtv.misc.application
+import com.vasthread.webviewtv.settings.SettingsManager
 import com.vasthread.webviewtv.widget.WebpageAdapterWebView
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -16,6 +17,7 @@ open class CommonWebpageAdapter : WebpageAdapter() {
     companion object {
         internal const val PC_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36"
         internal const val ENTER_FULLSCREEN_DELAY = 1000L
+        internal const val ENTER_FULLSCREEN_FIRST_DELAY = 150L
         internal const val CLICK_DURATION = 50L
         internal const val DOUBLE_CLICK_INTERVAL = 50L
         internal const val CHECK_CANCELLATION_INTERVAL = 50L
@@ -32,11 +34,22 @@ open class CommonWebpageAdapter : WebpageAdapter() {
 
     open fun getEnterFullscreenButtonElementId() = "%enter_fullscreen_button%"
 
+    /** CSS selector matching the player's quality menu items, ordered from highest to lowest. */
+    open fun getQualityItemSelector() = ""
+
+    /** Optional selector for the "highest" choice; if it matches nothing, the player's default is kept. */
+    open fun getHighestQualityItemSelector() = ""
+
+    override fun supportsEarlyInjection() = true
+
     override fun javascript(): String {
         return JAVASCRIPT_TEMPLATE
             .replaceFirst("%selector%", getFullscreenElementId())
             .replaceFirst("%enter_fullscreen_button%", getEnterFullscreenButtonElementId())
             .replaceFirst("%playing_check_enabled%", isPlayingCheckEnabled().toString())
+            .replaceFirst("%quality_selector%", getQualityItemSelector())
+            .replaceFirst("%highest_quality_selector%", getHighestQualityItemSelector())
+            .replaceFirst("%quality_level%", SettingsManager.getVideoQuality().toString())
     }
 
     override suspend fun enterFullscreen(webView: WebpageAdapterWebView) {
@@ -52,7 +65,7 @@ open class CommonWebpageAdapter : WebpageAdapter() {
             val x = size.x * xPos
             val y = size.y * yPos
             while (times < ENTER_FULLSCREEN_MAX_TRY) {
-                delayAndCheckCancellation(webView, url, ENTER_FULLSCREEN_DELAY)
+                delayAndCheckCancellation(webView, url, if (times == 0) ENTER_FULLSCREEN_FIRST_DELAY else ENTER_FULLSCREEN_DELAY)
                 screenClick(webView, x, y)
                 delayAndCheckCancellation(webView, url, DOUBLE_CLICK_INTERVAL)
                 screenClick(webView, x, y)
@@ -69,7 +82,7 @@ open class CommonWebpageAdapter : WebpageAdapter() {
             checkCancellation(webView, url)
             var times = 0
             while (times < ENTER_FULLSCREEN_MAX_TRY) {
-                delayAndCheckCancellation(webView, url, ENTER_FULLSCREEN_DELAY)
+                delayAndCheckCancellation(webView, url, if (times == 0) ENTER_FULLSCREEN_FIRST_DELAY else ENTER_FULLSCREEN_DELAY)
                 while (!webView.hasFocus() && !webView.isInTouchMode) {
                     delayAndCheckCancellation(webView, url, CHECK_FOCUS_INTERVAL)
                 }
